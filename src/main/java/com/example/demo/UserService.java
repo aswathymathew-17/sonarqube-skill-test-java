@@ -2,17 +2,22 @@ package com.example.demo;
 
 import java.sql.Connection;
 import java.sql.DriverManager;
+import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.SQLException;
-import java.sql.Statement;
 import java.util.HashMap;
 import java.util.Map;
+import java.util.logging.Level;
+import java.util.logging.Logger;
 
 /**
  * Deliberately flawed class used to exercise the Sonar -> Claude -> PR loop.
  * Do NOT copy this code into real projects.
  */
 public class UserService {
+
+    private static final Logger LOGGER = Logger.getLogger(UserService.class.getName());
+    private static final int MAX_LENGTH = 32;
 
     // VULNERABILITY: hard-coded credentials (java:S2068 / S6437)
     private static final String DB_URL = "jdbc:h2:mem:demo";
@@ -21,45 +26,37 @@ public class UserService {
 
     private final Map<String, String> cache = new HashMap<>();
 
-    // VULNERABILITY: SQL injection via string concatenation (java:S3649)
     public String findEmail(String username) throws SQLException {
-        Connection conn = DriverManager.getConnection(DB_URL, DB_USER, DB_PASSWORD);
-        Statement stmt = conn.createStatement();
-        ResultSet rs = stmt.executeQuery(
-                "SELECT email FROM users WHERE name = '" + username + "'");
-        String email = null;
-        if (rs.next()) {
-            email = rs.getString("email");
+        try (Connection conn = DriverManager.getConnection(DB_URL, DB_USER, DB_PASSWORD);
+                PreparedStatement stmt = conn.prepareStatement("SELECT email FROM users WHERE name = ?")) {
+            stmt.setString(1, username);
+            try (ResultSet rs = stmt.executeQuery()) {
+                return rs.next() ? rs.getString("email") : null;
+            }
         }
-        // BUG: resources (rs, stmt, conn) are never closed (java:S2095)
-        return email;
     }
 
-    // BUG: possible NullPointerException - cache.get may return null (java:S2259)
     public int emailLength(String username) {
         String email = cache.get(username);
         if (email == null) {
-            System.out.println("no email cached for " + username);
+            LOGGER.log(Level.INFO, "no email cached for {0}", username);
+            return 0;
         }
         return email.length();
     }
 
-    // CODE SMELL: empty catch block + generic exception (java:S108, S2221)
     public void refresh(String username) {
         try {
             cache.put(username, findEmail(username));
-        } catch (Exception e) {
+        } catch (SQLException e) {
+            LOGGER.log(Level.WARNING, "could not refresh email for " + username, e);
         }
     }
 
-    // CODE SMELL: unused private method (java:S1144)
-    private void legacyCleanup() {
-        cache.clear();
-    }
-
-    // CODE SMELL: unused local variable + unused parameter (java:S1481, S1172)
     public boolean isValidUsername(String username, boolean strict) {
-        int maxLength = 32;
-        return username != null && !username.isEmpty();
+        if (username == null || username.isEmpty()) {
+            return false;
+        }
+        return !strict || username.length() <= MAX_LENGTH;
     }
 }
