@@ -1,0 +1,34 @@
+#!/usr/bin/env bash
+# Fetch quality-gate status + open issues from SonarQube Cloud into JSON files.
+# Usage: scripts/fetch-issues.sh [branch]      (omit branch = main branch)
+set -euo pipefail
+cd "$(dirname "$0")/.."
+[ -f .env ] && set -a && source .env && set +a
+: "${SONAR_TOKEN:?set SONAR_TOKEN in .env}"
+: "${SONAR_PROJECT_KEY:?set SONAR_PROJECT_KEY in .env}"
+: "${SONAR_ORG:?set SONAR_ORG in .env}"
+HOST="${SONAR_HOST:-https://sonarcloud.io}"
+BRANCH="${1:-}"
+BR=""; [ -n "$BRANCH" ] && BR="&branch=$BRANCH"
+
+curl -sf -u "$SONAR_TOKEN:" \
+  "$HOST/api/qualitygates/project_status?projectKey=$SONAR_PROJECT_KEY$BR" \
+  -o sonar-status.json
+
+curl -sf -u "$SONAR_TOKEN:" \
+  "$HOST/api/issues/search?organization=$SONAR_ORG&componentKeys=$SONAR_PROJECT_KEY&resolved=false&ps=500$BR" \
+  -o sonar-issues-raw.json
+
+# Slim it down to what Claude needs: file, line, rule, severity, type, message.
+jq -n --slurpfile s sonar-status.json --slurpfile i sonar-issues-raw.json '{
+  gate: $s[0].projectStatus.status,
+  failed_conditions: [$s[0].projectStatus.conditions[]? | select(.status=="ERROR")],
+  issues: [$i[0].issues[] | {
+    file: (.component | sub("^[^:]+:"; "")),
+    line: .line, rule: .rule, type: .type,
+    severity: .severity, message: .message
+  }]
+}' > issues.json
+rm -f sonar-issues-raw.json
+
+echo "Gate: $(jq -r .gate issues.json) | Issues: $(jq '.issues|length' issues.json)"

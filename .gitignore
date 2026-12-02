@@ -1,0 +1,9 @@
+target/
+.idea/
+*.iml
+.scannerwork/
+issues.json
+sonar-status.json
+summary.md
+.env
+fix-notes.md
