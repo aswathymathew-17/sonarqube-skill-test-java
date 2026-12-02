@@ -19,16 +19,24 @@ curl -sf -u "$SONAR_TOKEN:" \
   "$HOST/api/issues/search?organization=$SONAR_ORG&componentKeys=$SONAR_PROJECT_KEY&resolved=false&ps=500$BR" \
   -o sonar-issues-raw.json
 
+curl -sf -u "$SONAR_TOKEN:" \
+  "$HOST/api/hotspots/search?projectKey=$SONAR_PROJECT_KEY&status=TO_REVIEW&ps=500$BR" \
+  -o sonar-hotspots-raw.json
+
 # Slim it down to what Claude needs: file, line, rule, severity, type, message.
-jq -n --slurpfile s sonar-status.json --slurpfile i sonar-issues-raw.json '{
+jq -n --slurpfile s sonar-status.json --slurpfile i sonar-issues-raw.json --slurpfile h sonar-hotspots-raw.json '{
   gate: $s[0].projectStatus.status,
   failed_conditions: [$s[0].projectStatus.conditions[]? | select(.status=="ERROR")],
-  issues: [$i[0].issues[] | {
+  issues: ([$i[0].issues[] | {
     file: (.component | sub("^[^:]+:"; "")),
     line: .line, rule: .rule, type: .type,
     severity: .severity, message: .message
-  }]
+  }] + [$h[0].hotspots[]? | {
+    file: (.component | sub("^[^:]+:"; "")),
+    line: .line, rule: (.ruleKey // "hotspot"), type: "SECURITY_HOTSPOT",
+    severity: .vulnerabilityProbability, message: .message
+  }])
 }' > issues.json
-rm -f sonar-issues-raw.json
+rm -f sonar-issues-raw.json sonar-hotspots-raw.json
 
 echo "Gate: $(jq -r .gate issues.json) | Issues: $(jq '.issues|length' issues.json)"

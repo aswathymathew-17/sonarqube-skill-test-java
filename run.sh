@@ -14,8 +14,9 @@ BASE_BRANCH="$(git rev-parse --abbrev-ref HEAD)"
 echo "== 1/5 Scan $BASE_BRANCH =="
 mvn -q clean verify sonar:sonar \
   -Dsonar.host.url="$HOST" -Dsonar.organization="$SONAR_ORG" \
-  -Dsonar.projectKey="$SONAR_PROJECT_KEY" -Dsonar.token="$SONAR_TOKEN" || true
-echo "Waiting for SonarQube to finish processing..."; sleep 20
+  -Dsonar.projectKey="$SONAR_PROJECT_KEY" -Dsonar.token="$SONAR_TOKEN"
+echo "Waiting for SonarQube to finish processing..."
+scripts/wait-for-sonar.sh
 
 echo "== 2/5 Fetch findings =="
 scripts/fetch-issues.sh
