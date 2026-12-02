@@ -7,3 +7,7 @@ sonar-status.json
 summary.md
 .env
 fix-notes.md
+test.log
+issues-before.json
+issues-after.json
+claude-run-*.json

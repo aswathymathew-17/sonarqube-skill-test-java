@@ -9,7 +9,8 @@ cd "$(dirname "$0")/.."
 : "${SONAR_ORG:?set SONAR_ORG in .env}"
 HOST="${SONAR_HOST:-https://sonarcloud.io}"
 BRANCH="${1:-}"
-BR=""; [ -n "$BRANCH" ] && BR="&branch=$BRANCH"
+OUT="${OUT:-issues.json}"   # output file (default issues.json)
+BR=""; [ -n "$BRANCH" ] && BR="&branch=$(jq -rn --arg b "$BRANCH" '$b|@uri')"
 
 curl -sf -u "$SONAR_TOKEN:" \
   "$HOST/api/qualitygates/project_status?projectKey=$SONAR_PROJECT_KEY$BR" \
@@ -36,7 +37,7 @@ jq -n --slurpfile s sonar-status.json --slurpfile i sonar-issues-raw.json --slur
     line: .line, rule: (.ruleKey // "hotspot"), type: "SECURITY_HOTSPOT",
     severity: .vulnerabilityProbability, message: .message
   }])
-}' > issues.json
+}' > "$OUT"
 rm -f sonar-issues-raw.json sonar-hotspots-raw.json
 
-echo "Gate: $(jq -r .gate issues.json) | Issues: $(jq '.issues|length' issues.json)"
+echo "Gate: $(jq -r .gate "$OUT") | Issues: $(jq '.issues|length' "$OUT")"
