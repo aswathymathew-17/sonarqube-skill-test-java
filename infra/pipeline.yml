@@ -1,0 +1,92 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Description: >
+  Stage 1 of the Sonar -> Claude -> PR loop. A CodeBuild project that runs on every push to GitHub,
+  runs the tests and the SonarQube Cloud scan, and fails if the quality gate fails.
+  Prerequisite: two Secrets Manager plain-text secrets, <SecretsPrefix>/sonar-token and <SecretsPrefix>/github-token.
+
+Parameters:
+  GitHubRepoUrl:
+    Type: String
+    Default: https://github.com/aswathymathew-17/sonarqube-skill-test-java.git
+  SonarOrg:
+    Type: String
+    Default: aswathymathew-17
+  SonarProjectKey:
+    Type: String
+    Default: aswathymathew-17_sonarqube-skill-test-java
+  SonarHost:
+    Type: String
+    Default: https://sonarcloud.io
+  SecretsPrefix:
+    Type: String
+    Default: sonar-autofix
+  BranchFilter:
+    Type: String
+    Default: ^refs/heads/(main|test/.*)$
+    Description: Regex of branches that trigger the check. sonar-fix/* is deliberately excluded.
+
+Resources:
+  # One per account+region; replaces any existing GitHub credential for CodeBuild in this region.
+  GitHubCredential:
+    Type: AWS::CodeBuild::SourceCredential
+    Properties:
+      ServerType: GITHUB
+      AuthType: PERSONAL_ACCESS_TOKEN
+      Token: !Sub "{{resolve:secretsmanager:${SecretsPrefix}/github-token}}"
+
+  CheckRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal: { Service: codebuild.amazonaws.com }
+            Action: sts:AssumeRole
+      Policies:
+        - PolicyName: sonar-check
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Effect: Allow
+                Action: [logs:CreateLogGroup, logs:CreateLogStream, logs:PutLogEvents]
+                Resource: !Sub "arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:/aws/codebuild/*"
+              - Effect: Allow
+                Action: secretsmanager:GetSecretValue
+                Resource: !Sub "arn:${AWS::Partition}:secretsmanager:${AWS::Region}:${AWS::AccountId}:secret:${SecretsPrefix}/sonar-token-*"
+              - Effect: Allow
+                Action: [codebuild:CreateReportGroup, codebuild:CreateReport, codebuild:UpdateReport, codebuild:BatchPutTestCases]
+                Resource: !Sub "arn:${AWS::Partition}:codebuild:${AWS::Region}:${AWS::AccountId}:report-group/*"
+
+  CheckProject:
+    Type: AWS::CodeBuild::Project
+    DependsOn: GitHubCredential
+    Properties:
+      Name: sonar-check
+      Description: Tests + SonarQube Cloud scan; fails when the quality gate fails
+      ServiceRole: !GetAtt CheckRole.Arn
+      TimeoutInMinutes: 15
+      Artifacts: { Type: NO_ARTIFACTS }
+      Source:
+        Type: GITHUB
+        Location: !Ref GitHubRepoUrl
+        BuildSpec: infra/buildspec-check.yml
+        GitCloneDepth: 1
+      Triggers:
+        Webhook: true
+        FilterGroups:
+          - - { Type: EVENT, Pattern: PUSH }
+            - { Type: HEAD_REF, Pattern: !Ref BranchFilter }
+      Environment:
+        Type: LINUX_CONTAINER
+        ComputeType: BUILD_GENERAL1_SMALL
+        Image: aws/codebuild/amazonlinux-x86_64-standard:5.0
+        EnvironmentVariables:
+          - { Name: SONAR_ORG, Value: !Ref SonarOrg }
+          - { Name: SONAR_PROJECT_KEY, Value: !Ref SonarProjectKey }
+          - { Name: SONAR_HOST, Value: !Ref SonarHost }
+          - { Name: SONAR_TOKEN, Type: SECRETS_MANAGER, Value: !Sub "${SecretsPrefix}/sonar-token" }
+
+Outputs:
+  CheckProjectName:
+    Value: !Ref CheckProject
